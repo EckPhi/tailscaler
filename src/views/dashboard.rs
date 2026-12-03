@@ -123,7 +123,7 @@ fn canvas(ui: &mut egui::Ui, app: &mut App, graph: &Graph) {
             EdgeKind::Grant => egui::Color32::from_rgba_unmultiplied(90, 160, 255, 140),
             EdgeKind::Ssh => egui::Color32::from_rgba_unmultiplied(255, 200, 80, 160),
         };
-        painter.line_segment([*from, *to], egui::Stroke::new(1.5, color));
+        painter.line_segment([*from, *to], egui::Stroke::new(1.5_f32, color));
         let mid = egui::pos2((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
         painter.text(
             mid + egui::vec2(4.0, -6.0),
@@ -142,10 +142,10 @@ fn canvas(ui: &mut egui::Ui, app: &mut App, graph: &Graph) {
         painter.circle_filled(*p, node_r, color);
         if !node.advertised_routes.is_empty() {
             // Subnet router / gateway: outer ring.
-            painter.circle_stroke(*p, node_r + 5.0, egui::Stroke::new(2.5, egui::Color32::WHITE));
+            painter.circle_stroke(*p, node_r + 5.0, egui::Stroke::new(2.5_f32, egui::Color32::WHITE));
         }
         if selected {
-            painter.circle_stroke(*p, node_r + 9.0, egui::Stroke::new(2.0, egui::Color32::YELLOW));
+            painter.circle_stroke(*p, node_r + 9.0, egui::Stroke::new(2.0_f32, egui::Color32::YELLOW));
         }
         painter.text(
             *p + egui::vec2(0.0, node_r + 12.0),

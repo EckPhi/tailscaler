@@ -157,6 +157,7 @@ pub struct InviteRequest {
     pub role: String,
 }
 
+#[allow(dead_code)] // referenced by serde's `default = "..."` attribute
 fn default_member_role() -> String {
     "Member".to_string()
 }
