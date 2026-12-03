@@ -19,6 +19,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash       # same shell on all runners; the build script below is bash
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -51,10 +55,37 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
+      - name: Stage artifact with a platform-specific name
+        run: |
+          mkdir -p dist
+          cp "${{ matrix.binary }}" "dist/${{ matrix.artifact }}"
+      - name: Package macOS .app and .dmg
+        if: matrix.os == 'macos-latest'
+        run: |
+          APP=dist/TailScaler.app
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/tailscaler "$APP/Contents/MacOS/TailScaler"
+          cp assets/icon.icns "$APP/Contents/Resources/icon.icns"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>TailScaler</string>
+            <key>CFBundleDisplayName</key><string>TailScaler</string>
+            <key>CFBundleIdentifier</key><string>dev.tailscaler.app</string>
+            <key>CFBundleExecutable</key><string>TailScaler</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${{ github.ref_name }}</string>
+            <key>CFBundleVersion</key><string>${{ github.ref_name }}</string>
+          </dict></plist>
+          PLIST
+          hdiutil create -volname "TailScaler" -srcfolder "$APP" -ov -format UDZO \
+            "dist/tailscaler-macos-arm64.dmg"
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.binary }}
+          path: dist/
           retention-days: 30
 
   release:
@@ -74,10 +105,16 @@ jobs:
         run: |
           echo "Tag: ${{ github.ref_name }}"
           git describe --tags --match 'v[0-9]*'
+      - name: List files to attach
+        run: ls -la dist/
       - uses: softprops/action-gh-release@v2.3
         with:
           name: Release ${{ github.ref_name }}
           body: |
             TailScaler ${{ github.ref_name }} — the app version is derived
             from this git tag at build time (see `build.rs`).
-          files: dist/tailscaler-*
+          files: |
+            dist/tailscaler-macos-arm64
+            dist/tailscaler-macos-arm64.dmg
+            dist/tailscaler-linux-x86_64
+            dist/tailscaler-windows-x86_64.exe
