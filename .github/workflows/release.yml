@@ -107,7 +107,7 @@ jobs:
           git describe --tags --match 'v[0-9]*'
       - name: List files to attach
         run: ls -la dist/
-      - uses: softprops/action-gh-release@v2.3
+      - uses: softprops/action-gh-release@v3
         with:
           name: Release ${{ github.ref_name }}
           body: |
