@@ -2,9 +2,11 @@
 //! on the Tokio runtime; results come back over a channel and are polled in
 //! `update()`.
 
+pub mod dashboard;
 pub mod devices;
 pub mod users;
 
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
@@ -28,6 +30,7 @@ pub enum Msg {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
+    Dashboard,
     Devices,
     Users,
 }
@@ -44,6 +47,9 @@ pub struct App {
     pub devices: Vec<Device>,
     pub users: Vec<User>,
     pub policy: Option<PolicyDoc>,
+    /// Per-device routing roles (subnet router / gateway info).
+    pub routes: HashMap<String, Routes>,
+    pub selected_node: Option<String>,
 
     // Devices view state
     pub search: String,
@@ -82,11 +88,13 @@ impl App {
             runtime,
             tx,
             rx,
-            view: View::Devices,
+            view: View::Dashboard,
             demo_mode,
             devices: Vec::new(),
             users: Vec::new(),
             policy: None,
+            routes: HashMap::new(),
+            selected_node: None,
             search: String::new(),
             tag_filter: "All tags".into(),
             status_filter: "All".into(),
@@ -154,17 +162,24 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Devices(Ok(d)) => {
+                    // Fetch routing roles (subnet/gateway) for each device.
+                    for dev in &d {
+                        let api = self.api.clone();
+                        let tx = self.tx.clone();
+                        let id = dev.id.clone();
+                        self.spawn(async move {
+                            let _ = tx.send(Msg::Routes(
+                                id.clone(),
+                                api.device_routes(&id).await.map_err(|e| e.to_string()),
+                            ));
+                        });
+                    }
                     self.devices = d;
                     self.status = format!("{} devices loaded", self.devices.len());
                 }
                 Msg::Devices(Err(e)) => self.status = format!("devices error: {e}"),
                 Msg::Routes(id, Ok(r)) => {
-                    if self.selected_device.as_deref() == Some(id.as_str()) {
-                        self.status = format!(
-                            "routes: advertised {:?}, approved {:?}",
-                            r.advertised_routes, r.enabled_routes
-                        );
-                    }
+                    self.routes.insert(id, r);
                 }
                 Msg::Routes(_, Err(e)) => self.status = format!("routes error: {e}"),
                 Msg::Users(Ok(u)) => {
@@ -246,6 +261,9 @@ impl eframe::App for App {
                 ui.heading(format!("TailScaler {}", env!("TAILSCALER_VERSION")));
                 ui.label(if self.demo_mode { "DEMO MODE (local fixtures)" } else { "live tailnet" });
                 ui.separator();
+                if ui.selectable_label(self.view == View::Dashboard, "Dashboard").clicked() {
+                    self.view = View::Dashboard;
+                }
                 if ui.selectable_label(self.view == View::Devices, "Devices").clicked() {
                     self.view = View::Devices;
                 }
@@ -262,6 +280,7 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| match self.view {
+            View::Dashboard => dashboard::dashboard_view(ui, self),
             View::Devices => devices::devices_view(ui, self),
             View::Users => users::users_view(ui, self),
         });

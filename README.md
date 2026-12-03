@@ -23,6 +23,18 @@ cargo run -- --demo          # or TAILSCALER_DEMO=1
 TAILSCALE_TAILNET=your-tailnet.example.com cargo run --release
 ```
 
+## Views
+
+- **Dashboard** — graphical network of all devices and the connections the
+  policy allows (grants in blue, SSH rules in orange). Click a node for its
+  details: Tailscale IPs, name, identity (owner or tags), gateway/subnet
+  role (advertised + approved routes, white ring) and its allowed
+  connections. External hosts/subnets render as gray squares.
+- **Devices** — list with search/filters, tag editor with per-tag access
+  preview, unattended-server enrollment key flow, personal-device guidance.
+- **Users** — invite flow (default role Member) with per-group access
+  preview, and a guided group+grant creation with exact policy diff.
+
 ## Credential setup
 
 1. Tailscale admin console → **Settings → Keys** (or OAuth client). Create an
@@ -95,19 +107,21 @@ runs `git describe --tags --match 'v[0-9]*'`). Create a release with:
 git tag v1.2.3 && git push origin v1.2.3
 ```
 
-`.gitlab-ci.yml` then builds macOS, Linux and Windows binaries and creates a
-GitLab Release with them attached (needs a `GITLAB_RELEASE_TOKEN` CI/CD
-variable with `api` scope). Untagged builds report `vX.Y.Z-N-g<hash>`.
+`.github/workflows/release.yml` (GitHub Actions) then runs the tests, builds
+macOS / Linux / Windows binaries and creates a GitHub Release with them
+attached (`permissions: contents: write` on tag pushes). Untagged builds
+report `vX.Y.Z-N-g<hash>`.
 
 ## Layout
 
 ```
 src/api/       Tailscale API trait + reqwest client (models, no UI)
 src/policy/    HuJSON span-preserving parser/editor, diff, grant analysis
+src/graph.rs   dashboard network model (devices + allowed connections)
 src/demo.rs    demo fixtures + in-memory mock API
 src/creds.rs   macOS keychain storage + redaction
-src/views/     egui Devices / Users views
-tests/         policy fixture tests (no network)
+src/views/     egui Dashboard / Devices / Users views
+tests/         policy + graph fixture tests (no network)
 ```
 
 Live tailnet stays read-only unless you explicitly confirm a write in the UI.
