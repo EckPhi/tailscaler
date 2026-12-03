@@ -1,0 +1,102 @@
+# TailScaler CI: build for macOS / Linux / Windows on every push and MR.
+# Tagged releases: push a semver tag (e.g. `v1.2.3`); the app version is
+# derived from the tag by build.rs (git describe), and a GitLab Release is
+# created with the built binaries attached.
+
+stages:
+  - test
+  - build
+  - release
+
+variables:
+  GIT_DEPTH: "0"            # full clone so `git describe --tags` sees the semver tag
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+# ---------------------------------------------------------------- test ----
+test:
+  stage: test
+  image: rust:latest
+  script:
+    - cargo test --locked
+
+# --------------------------------------------------------------- builds ----
+.build_template: &build_template
+  stage: build
+  script:
+    - cargo build --release --locked
+    - mkdir -p dist
+    - |
+      case "$CI_RUNNER_EXECUTABLE_ARCH" in
+        macos*|darwin*) cp target/release/tailscaler dist/tailscaler-macos-$CI_RUNNER_EXECUTABLE_ARCH ;;
+        windows*)      cp target/release/tailscaler.exe dist/tailscaler-windows-x86_64.exe ;;
+        *)             cp target/release/tailscaler dist/tailscaler-linux-x86_64 ;;
+      esac
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - dist/
+
+build:macos:
+  <<: *build_template
+  tags: [macos]                       # GitLab macOS shared runner (arm64)
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build:linux:
+  <<: *build_template
+  image: rust:latest
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build:windows:
+  <<: *build_template
+  image: mcr.microsoft.com/windows/servercore:ltsc2022
+  tags: [windows]
+  variables:
+    CARGO: "C:\\rust\\cargo.exe"
+  before_script:
+    - |
+      powershell -Command "Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile C:\rustup-init.exe; C:\rustup-init.exe -y --default-toolchain stable --profile minimal; refreshenv"
+    - $env:PATH = "C:\Users\gitlab-runner\.cargo\bin;$env:PATH"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# -------------------------------------------------------------- release ----
+# Runs only on semver tags. Creates a GitLab Release whose asset links point
+# at the per-OS build artifacts of this tag's pipeline.
+release:
+  stage: release
+  image: curlimages/curl:latest
+  needs:
+    - job: build:macos
+      artifacts: true
+    - job: build:linux
+      artifacts: true
+    - job: build:windows
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - |
+      ASSETS=$(cat <<JSON
+      [
+        {"name": "tailscaler-macos-arm64",        "url": "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/download?job=build:macos"},
+        {"name": "tailscaler-linux-x86_64",       "url": "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/download?job=build:linux"},
+        {"name": "tailscaler-windows-x86_64.exe", "url": "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/download?job=build:windows"}
+      ]
+      JSON
+      )
+    - |
+      curl --request POST \
+        --header "PRIVATE-TOKEN: $GITLAB_RELEASE_TOKEN" \
+        --header "Content-Type: application/json" \
+        --data "$(printf '{"name": "Release %s", "tag_name": "%s", "description": "TailScaler %s — app version derived from the git tag.", "assets": {"links": %s}}' "$CI_COMMIT_TAG" "$CI_COMMIT_TAG" "$CI_COMMIT_TAG" "$ASSETS")" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
